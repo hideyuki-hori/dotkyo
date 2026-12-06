@@ -7,32 +7,35 @@ STUDIES="$ROOT/studies"
 
 die() { echo "error: $1" >&2; exit 1; }
 
-is_lesson_name() {
+order_lessons() {
+  awk '
+    /^[0-9]+(-[0-9]+)+$/ { split($0, part, "-"); print part[1], 0, part[2], part[3] + 0, $0 }
+    /^[0-9]+-ex[0-9]+$/ { split($0, part, "-"); print part[1], 1, substr(part[2], 3), 0, $0 }
+  ' | sort -k1,1n -k2,2n -k3,3n -k4,4n | awk '{ print $5 }'
+}
+
+lesson_dir() {
+  local chapter="$EXAMPLES/Chapter${1%%-*}"
   case "$1" in
-    ''|*[!0-9-]*|-*|*-) return 1 ;;
+    *-ex*) echo "$chapter/ex/$1" ;;
+    *) echo "$chapter/$1" ;;
   esac
 }
 
-sort_lessons() { sort -t- -k1,1n -k2,2n -k3,3n; }
-
 list_lessons() {
-  local dir name
-  for dir in "$EXAMPLES"/Chapter*/*/; do
+  local dir
+  for dir in "$EXAMPLES"/Chapter*/*/ "$EXAMPLES"/Chapter*/ex/*/; do
     [ -d "$dir" ] || continue
-    name=$(basename "$dir")
-    is_lesson_name "$name" || continue
-    echo "$name"
-  done | sort_lessons
+    basename "$dir"
+  done | order_lessons
 }
 
 latest_study() {
-  local file name
+  local file
   for file in "$STUDIES"/*.ase; do
     [ -e "$file" ] || continue
-    name=$(basename "$file" .ase)
-    is_lesson_name "$name" || continue
-    echo "$name"
-  done | sort_lessons | tail -n 1
+    basename "$file" .ase
+  done | order_lessons | tail -n 1
 }
 
 next_lesson() {
@@ -112,7 +115,7 @@ LATEST=$(latest_study)
 NAME=$(next_lesson "$LATEST")
 [ -n "$NAME" ] || die "${LATEST:-最初} の次のお手本が見つかりません"
 
-BMP=$(finished_bmp "$EXAMPLES/Chapter${NAME%%-*}/$NAME" "$NAME")
+BMP=$(finished_bmp "$(lesson_dir "$NAME")" "$NAME")
 [ -n "$BMP" ] || die "$NAME の完成品が見つかりません"
 
 OUT="$STUDIES/$NAME.ase"
