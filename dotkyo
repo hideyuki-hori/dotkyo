@@ -1,0 +1,217 @@
+#!/bin/bash
+set -eu
+
+ROOT=$(cd "$(dirname "$0")" && pwd)
+EXAMPLES="$ROOT/examples"
+STUDIES="$ROOT/studies"
+
+die() { echo "error: $1" >&2; exit 1; }
+
+is_lesson_name() {
+  case "$1" in
+    ''|*[!0-9-]*|-*|*-) return 1 ;;
+  esac
+}
+
+sort_lessons() { sort -t- -k1,1n -k2,2n -k3,3n; }
+
+list_lessons() {
+  local dir name
+  for dir in "$EXAMPLES"/Chapter*/*/; do
+    [ -d "$dir" ] || continue
+    name=$(basename "$dir")
+    is_lesson_name "$name" || continue
+    echo "$name"
+  done | sort_lessons
+}
+
+latest_study() {
+  local file name
+  for file in "$STUDIES"/*.ase; do
+    [ -e "$file" ] || continue
+    name=$(basename "$file" .ase)
+    is_lesson_name "$name" || continue
+    echo "$name"
+  done | sort_lessons | tail -n 1
+}
+
+next_lesson() {
+  list_lessons | awk -v latest="$1" '
+    latest == "" || found { print; exit }
+    $0 == latest { found = 1 }
+  '
+}
+
+finished_bmp() {
+  local dir=$1 name=$2 max=0 file step
+  for file in "$dir/$name"-[0-9]*.bmp; do
+    [ -e "$file" ] || continue
+    step=${file##*/"$name"-}
+    step=${step%.bmp}
+    case "$step" in *[!0-9]*) continue ;; esac
+    if [ "$step" -gt "$max" ]; then max=$step; fi
+  done
+  if [ "$max" -gt 0 ]; then
+    echo "$dir/$name-$max.bmp"
+  elif [ -e "$dir/$name.bmp" ]; then
+    echo "$dir/$name.bmp"
+  fi
+}
+
+read_bmp() {
+  od -An -v -tu1 "$1" | awk '
+    { for (i = 1; i <= NF; i++) bytes[count++] = $i }
+    function u16(at) { return bytes[at] + bytes[at + 1] * 256 }
+    function u32(at) { return u16(at) + u16(at + 2) * 65536 }
+    END {
+      if (bytes[0] != 66 || bytes[1] != 77) exit 1
+      pixels = u32(10)
+      palette = 14 + u32(14)
+      width = u32(18)
+      height = u32(22)
+      depth = u16(28)
+      if ((depth != 4 && depth != 8) || u32(30) != 0) exit 1
+      stride = int((depth * width + 31) / 32) * 4
+      for (y = 0; y < height; y++) {
+        for (x = 0; x < width; x++) {
+          if (depth == 8) {
+            slot = bytes[pixels + y * stride + x]
+          } else {
+            packed = bytes[pixels + y * stride + int(x / 2)]
+            slot = x % 2 == 0 ? int(packed / 16) : packed % 16
+          }
+          used[slot] = 1
+        }
+      }
+      print width, height
+      for (i = 0; i < 256; i++) {
+        if (!used[i]) continue
+        at = palette + i * 4
+        hex = sprintf("%02X%02X%02X", bytes[at + 2], bytes[at + 1], bytes[at])
+        if (hex in seen) continue
+        seen[hex] = 1
+        print hex
+      }
+    }
+  '
+}
+
+u8() { printf "\\$(printf '%03o' "$1")"; }
+u16() { u8 $(($1 & 255)); u8 $((($1 >> 8) & 255)); }
+u32() { u16 $(($1 & 65535)); u16 $((($1 >> 16) & 65535)); }
+zeros() { head -c "$1" /dev/zero; }
+fsize() { wc -c < "$1" | tr -d ' '; }
+rgb() { u8 $((16#${1:0:2})); u8 $((16#${1:2:2})); u8 $((16#${1:4:2})); }
+chunk() { u32 $(($(fsize "$2") + 6)); u16 "$1"; cat "$2"; }
+
+[ $# -eq 0 ] || die "引数は不要です"
+[ -d "$EXAMPLES" ] || die "examples がありません: $EXAMPLES"
+mkdir -p "$STUDIES"
+
+LATEST=$(latest_study)
+NAME=$(next_lesson "$LATEST")
+[ -n "$NAME" ] || die "${LATEST:-最初} の次のお手本が見つかりません"
+
+BMP=$(finished_bmp "$EXAMPLES/Chapter${NAME%%-*}/$NAME" "$NAME")
+[ -n "$BMP" ] || die "$NAME の完成品が見つかりません"
+
+OUT="$STUDIES/$NAME.ase"
+[ ! -e "$OUT" ] || die "すでに存在します: $OUT"
+
+INFO=$(read_bmp "$BMP") || die "読み込めない BMP です: $BMP"
+SIZE=$(echo "$INFO" | head -n 1)
+W=${SIZE% *}
+H=${SIZE#* }
+COLORS=()
+while read -r color; do
+  COLORS+=("$color")
+done <<EOF
+$(echo "$INFO" | tail -n +2)
+EOF
+N=${#COLORS[@]}
+LEGACY_COUNT=$((N == 256 ? 0 : N))
+
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT
+
+LAYER_NAME='Layer 1'
+LAYER_VISIBLE_EDITABLE=3
+{
+  u16 $LAYER_VISIBLE_EDITABLE
+  zeros 10
+  u8 255
+  zeros 3
+  u16 ${#LAYER_NAME}
+  printf '%s' "$LAYER_NAME"
+} > "$TMP/layer"
+
+{
+  u16 1
+  u8 0
+  u8 $LEGACY_COUNT
+  for color in "${COLORS[@]}"; do
+    rgb "$color"
+  done
+} > "$TMP/old_palette"
+
+{
+  u32 "$N"
+  u32 0
+  u32 $((N - 1))
+  zeros 8
+  for color in "${COLORS[@]}"; do
+    u16 0
+    rgb "$color"
+    u8 255
+  done
+} > "$TMP/palette"
+
+CHUNK_COUNT=3
+{
+  chunk $((0x0004)) "$TMP/old_palette"
+  chunk $((0x2019)) "$TMP/palette"
+  chunk $((0x2004)) "$TMP/layer"
+} > "$TMP/chunks"
+
+FRAME_HEADER_SIZE=16
+FRAME_MAGIC=$((0xF1FA))
+FRAME_DURATION_MS=100
+{
+  u32 $(($(fsize "$TMP/chunks") + FRAME_HEADER_SIZE))
+  u16 $FRAME_MAGIC
+  u16 $CHUNK_COUNT
+  u16 $FRAME_DURATION_MS
+  zeros 2
+  u32 $CHUNK_COUNT
+  cat "$TMP/chunks"
+} > "$TMP/frame"
+
+FILE_HEADER_SIZE=128
+FILE_MAGIC=$((0xA5E0))
+RGBA_DEPTH=32
+LAYER_OPACITY_VALID=1
+GRID_SIZE=16
+{
+  u32 $(($(fsize "$TMP/frame") + FILE_HEADER_SIZE))
+  u16 $FILE_MAGIC
+  u16 1
+  u16 "$W"
+  u16 "$H"
+  u16 $RGBA_DEPTH
+  u32 $LAYER_OPACITY_VALID
+  u16 $FRAME_DURATION_MS
+  zeros 12
+  u16 $LEGACY_COUNT
+  u8 1
+  u8 1
+  zeros 4
+  u16 $GRID_SIZE
+  u16 $GRID_SIZE
+  zeros 84
+  cat "$TMP/frame"
+} > "$TMP/out.ase"
+
+mv "$TMP/out.ase" "$OUT"
+echo "$OUT (お手本: ${BMP#"$ROOT"/}, ${W}x${H}, $N colors)"
+
+open "$OUT"
