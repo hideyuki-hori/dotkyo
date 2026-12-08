@@ -66,7 +66,7 @@ chmod +x ~/h/dotkyo/dotkyo
 
 ```sh
 dotkyo
-# => /Users/you/h/dotkyo/studies/2-1-7.ase (お手本: examples/Chapter2/2-1-7/2-1-7-8.bmp, 32x32, 15 colors)
+# => 7/82 /Users/you/h/dotkyo/studies/2-1-7.ase (お手本: examples/Chapter2/2-1-7/2-1-7-8.bmp, 32x32, 15 colors)
 ```
 
 引数はありません。

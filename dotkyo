@@ -114,6 +114,8 @@ mkdir -p "$STUDIES"
 LATEST=$(latest_study)
 NAME=$(next_lesson "$LATEST")
 [ -n "$NAME" ] || die "${LATEST:-最初} の次のお手本が見つかりません"
+POSITION=$(list_lessons | grep -n -x -- "$NAME" | cut -d: -f1)
+TOTAL=$(list_lessons | wc -l | tr -d ' ')
 
 BMP=$(finished_bmp "$(lesson_dir "$NAME")" "$NAME")
 [ -n "$BMP" ] || die "$NAME の完成品が見つかりません"
@@ -215,6 +217,6 @@ GRID_SIZE=16
 } > "$TMP/out.ase"
 
 mv "$TMP/out.ase" "$OUT"
-echo "$OUT (お手本: ${BMP#"$ROOT"/}, ${W}x${H}, $N colors)"
+echo "$POSITION/$TOTAL $OUT (お手本: ${BMP#"$ROOT"/}, ${W}x${H}, $N colors)"
 
 open "$OUT"
