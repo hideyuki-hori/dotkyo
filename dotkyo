@@ -107,6 +107,45 @@ fsize() { wc -c < "$1" | tr -d ' '; }
 rgb() { u8 $((16#${1:0:2})); u8 $((16#${1:2:2})); u8 $((16#${1:4:2})); }
 chunk() { u32 $(($(fsize "$2") + 6)); u16 "$1"; cat "$2"; }
 
+show_grid_in_libresprite() {
+  local prefs="$HOME/Library/Application Support/libresprite/files"
+  local pref
+  [ -d "$prefs" ] || return 0
+  pref="$prefs/$(printf '%s' "$1" | tr ' /\\:.' '-----').ini"
+  [ ! -e "$pref" ] || return 0
+  printf '[grid]\nbounds = 0 0 %s %s\n\n\n[show]\ngrid = true\n' "$GRID_SIZE" "$GRID_SIZE" > "$pref"
+}
+
+install_zoom_script() {
+  local scripts="$HOME/Library/Application Support/libresprite/scripts"
+  local script="$scripts/dotkyo-zoom.js"
+  local folder content
+  [ -d "$scripts" ] || return 0
+  folder=$(printf '%s/' "$STUDIES" | sed 's/[\\"]/\\&/g')
+  content=$(cat <<EOF
+///listen FocusEnter MouseEnter MouseMove
+const folder = "$folder";
+const seen = {};
+
+function onEvent() {
+    const sprite = app.activeSprite;
+    if (!sprite) return;
+    const filename = sprite.filename;
+    if (!filename || seen[filename]) return;
+    seen[filename] = true;
+    if (filename.indexOf(folder) !== 0) return;
+    app.command.setParameter("percentage", "$ZOOM_PERCENT");
+    app.command.Zoom();
+    app.command.clearParameters();
+    app.command.ScrollCenter();
+}
+EOF
+)
+  if [ ! -e "$script" ] || [ "$(cat "$script")" != "$content" ]; then
+    printf '%s\n' "$content" > "$script"
+  fi
+}
+
 [ $# -eq 0 ] || die "引数は不要です"
 [ -d "$EXAMPLES" ] || die "examples がありません: $EXAMPLES"
 mkdir -p "$STUDIES"
@@ -195,7 +234,8 @@ FILE_HEADER_SIZE=128
 FILE_MAGIC=$((0xA5E0))
 RGBA_DEPTH=32
 LAYER_OPACITY_VALID=1
-GRID_SIZE=16
+GRID_SIZE=1
+ZOOM_PERCENT=1200
 {
   u32 $(($(fsize "$TMP/frame") + FILE_HEADER_SIZE))
   u16 $FILE_MAGIC
@@ -217,6 +257,8 @@ GRID_SIZE=16
 } > "$TMP/out.ase"
 
 mv "$TMP/out.ase" "$OUT"
+show_grid_in_libresprite "$OUT"
+install_zoom_script
 echo "$POSITION/$TOTAL $OUT (お手本: ${BMP#"$ROOT"/}, ${W}x${H}, $N colors)"
 
 open "$OUT"
