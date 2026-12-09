@@ -261,4 +261,5 @@ show_grid_in_libresprite "$OUT"
 install_zoom_script
 echo "$POSITION/$TOTAL $OUT (お手本: ${BMP#"$ROOT"/}, ${W}x${H}, $N colors)"
 
+open "$BMP"
 open "$OUT"
