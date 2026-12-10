@@ -146,14 +146,19 @@ EOF
   fi
 }
 
-[ $# -eq 0 ] || die "引数は不要です"
+[ $# -le 1 ] || die "使い方: dotkyo [お手本]"
 [ -d "$EXAMPLES" ] || die "examples がありません: $EXAMPLES"
 mkdir -p "$STUDIES"
 
-LATEST=$(latest_study)
-NAME=$(next_lesson "$LATEST")
-[ -n "$NAME" ] || die "${LATEST:-最初} の次のお手本が見つかりません"
-POSITION=$(list_lessons | grep -n -x -- "$NAME" | cut -d: -f1)
+if [ $# -eq 1 ]; then
+  NAME=$1
+  list_lessons | grep -q -x -F -- "$NAME" || die "お手本が見つかりません: $NAME"
+else
+  LATEST=$(latest_study)
+  NAME=$(next_lesson "$LATEST")
+  [ -n "$NAME" ] || die "${LATEST:-最初} の次のお手本が見つかりません"
+fi
+POSITION=$(list_lessons | grep -n -x -F -- "$NAME" | cut -d: -f1)
 TOTAL=$(list_lessons | wc -l | tr -d ' ')
 
 BMP=$(finished_bmp "$(lesson_dir "$NAME")" "$NAME")
